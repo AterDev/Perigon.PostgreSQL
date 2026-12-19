@@ -20,6 +20,64 @@ public sealed class GroupBySqlTests
     }
 
     [Fact]
+    public void GroupBy_pages_rows_before_aggregating()
+    {
+        using var db = new TestDbContext();
+        var sql = db.RichUsers.Where(u => u.Age >= 18)
+            .OrderBy(u => u.Age).ThenBy(u => u.Id).Skip(1).Take(3)
+            .GroupBy(u => u.Status).Select(g => new { Status = g.Key, Count = g.LongCount() })
+            .ToSql();
+
+        Assert.Contains("FROM (SELECT ", sql.CommandText);
+        Assert.Contains("FROM \"rich_users\" AS e WHERE (e.\"age\" >= $1) ORDER BY e.\"age\" ASC, e.\"id\" ASC LIMIT $2 OFFSET $3) AS s GROUP BY s.\"status\"", sql.CommandText);
+        Assert.StartsWith("SELECT s.\"status\" AS \"Status\", count(*) AS \"Count\"", sql.CommandText);
+        Assert.Equal(new object?[] { 18, 3, 1 }, sql.Parameters.Select(p => p.Value));
+        Assert.Equal(new[] { 1, 2, 3 }, sql.Parameters.Select(p => p.Position));
+    }
+
+    [Fact]
+    public void GroupBy_can_page_rows_and_then_aggregate_results_independently()
+    {
+        using var db = new TestDbContext();
+        var sql = db.RichUsers.Where(u => u.Age >= 18)
+            .OrderBy(u => u.Age).ThenBy(u => u.Id).Skip(1).Take(3)
+            .GroupBy(u => u.Status).Select(g => new { Status = g.Key, Count = g.LongCount() })
+            .Where(g => g.Count > 1).OrderByDescending(g => g.Count).ThenBy(g => g.Status)
+            .Skip(2).Take(4).ToSql();
+
+        Assert.Contains("LIMIT $2 OFFSET $3) AS s GROUP BY s.\"status\") AS g WHERE (g.\"Count\" > $4)", sql.CommandText);
+        Assert.EndsWith("ORDER BY g.\"Count\" DESC, g.\"Status\" ASC LIMIT $5 OFFSET $6", sql.CommandText);
+        Assert.Equal(new object?[] { 18, 3, 1, 1L, 4, 2 }, sql.Parameters.Select(p => p.Value));
+        Assert.Equal(Enumerable.Range(1, 6), sql.Parameters.Select(p => p.Position));
+    }
+
+    [Fact]
+    public void GroupBy_scalar_aggregate_can_page_both_source_and_result()
+    {
+        using var db = new TestDbContext();
+        var sql = db.RichUsers.OrderBy(u => u.Id).Take(3)
+            .GroupBy(u => u.Status).Select(g => g.LongCount())
+            .Where(count => count > 1).OrderByDescending(count => count)
+            .Skip(1).Take(2).ToSql();
+
+        Assert.StartsWith("SELECT * FROM (SELECT count(*) AS \"value\" FROM (SELECT ", sql.CommandText);
+        Assert.EndsWith("ORDER BY e.\"id\" ASC LIMIT $1) AS s GROUP BY s.\"status\") AS g WHERE (g.\"value\" > $2) ORDER BY g.\"value\" DESC LIMIT $3 OFFSET $4", sql.CommandText);
+        Assert.Equal(new object?[] { 3, 1L, 2, 1 }, sql.Parameters.Select(p => p.Value));
+    }
+
+    [Fact]
+    public void GroupBy_pages_scalar_projection_with_only_an_inner_offset()
+    {
+        using var db = new TestDbContext();
+        var sql = db.RichUsers.OrderBy(u => u.Id).Skip(2)
+            .GroupBy(u => u.Status).Select(g => g.LongCount()).ToSql();
+
+        Assert.StartsWith("SELECT count(*) AS \"value\" FROM (SELECT ", sql.CommandText);
+        Assert.EndsWith("ORDER BY e.\"id\" ASC OFFSET $1) AS s GROUP BY s.\"status\"", sql.CommandText);
+        Assert.Equal(2, Assert.Single(sql.Parameters).Value);
+    }
+
+    [Fact]
     public void GroupBy_preserves_source_where()
     {
         using var db = new TestDbContext();

@@ -837,6 +837,45 @@ public sealed class QueryShapeIntegrationTests
     }
 
     [Fact]
+    public async Task GroupBy_pages_entity_source_and_aggregate_dtos_independently_against_postgres()
+    {
+        await using var db = new IntegrationDbContext(_fixture.ConnectionString);
+        var marker = $"GroupPage-{Guid.NewGuid():N}";
+        var inputs = new[] { ("a", 0), ("b", 10), ("a", 20), ("a", 20), ("c", 30), ("c", 40), ("b", 50) };
+        var inserted = await db.IntegrationUsers.InsertManyReturningAsync(inputs.Select((item, index) => new IntegrationUser
+        {
+            UserName = $"{marker}-{index}", Age = item.Item2, Status = item.Item1,
+            IsActive = true, CreatedAt = new DateTime(2026, 4, 8, 0, 0, 0, DateTimeKind.Utc), Tags = [], ProfileJson = "{}"
+        }).ToArray());
+        var expectedSource = inserted.Where(u => u.Age >= 10).OrderBy(u => u.Age).ThenBy(u => u.Id);
+        var eligible = db.IntegrationUsers.Where(u => u.UserName.StartsWith(marker) && u.Age >= 10);
+
+        var sourcePaged = eligible.OrderBy(u => u.Age).ThenBy(u => u.Id).Skip(1).Take(3)
+            .GroupBy(u => u.Status)
+            .Select(g => new IntegrationUserStatusStat { Status = g.Key, Count = g.LongCount() });
+        var pagedOnlyAfter = await eligible.GroupBy(u => u.Status)
+            .Select(g => new IntegrationUserStatusStat { Status = g.Key, Count = g.LongCount() })
+            .OrderByDescending(g => g.Count).ThenBy(g => g.Status).Skip(1).Take(1).ToListAsync();
+        Assert.Equal(expectedSource.GroupBy(u => u.Status).OrderByDescending(g => g.LongCount()).ThenBy(g => g.Key).Skip(1).Take(1)
+            .Select(g => (g.Key, g.LongCount())), pagedOnlyAfter.Select(g => (g.Status, g.Count)));
+
+        var pagedOnlyBefore = await sourcePaged.ToListAsync();
+        Assert.Equal(expectedSource.Skip(1).Take(3).GroupBy(u => u.Status).OrderBy(g => g.Key)
+            .Select(g => (g.Key, g.LongCount())), pagedOnlyBefore.OrderBy(g => g.Status).Select(g => (g.Status, g.Count)));
+
+        var pagedBoth = await sourcePaged.OrderByDescending(g => g.Count).ThenBy(g => g.Status).Skip(1).Take(1).ToListAsync();
+        Assert.Equal(expectedSource.Skip(1).Take(3).GroupBy(u => u.Status)
+            .OrderByDescending(g => g.LongCount()).ThenBy(g => g.Key).Skip(1).Take(1)
+            .Select(g => (g.Key, g.LongCount())), pagedBoth.Select(g => (g.Status, g.Count)));
+        Assert.Equal(("c", 1L), (Assert.Single(pagedBoth).Status, pagedBoth[0].Count));
+
+        var pagedScalars = await eligible.OrderBy(u => u.Age).ThenBy(u => u.Id).Skip(1).Take(3)
+            .GroupBy(u => u.Status).Select(g => g.LongCount())
+            .Where(count => count >= 1).OrderByDescending(count => count).Skip(1).Take(1).ToScalarListAsync();
+        Assert.Equal(new[] { 1L }, pagedScalars);
+    }
+
+    [Fact]
     public async Task Native_aggregate_group_projection_executes_against_postgres()
     {
         await using var db = new IntegrationDbContext(_fixture.ConnectionString);

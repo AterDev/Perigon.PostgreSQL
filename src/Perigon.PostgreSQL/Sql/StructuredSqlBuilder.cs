@@ -203,7 +203,8 @@ internal static class StructuredSqlBuilder
 
         var inner = BuildGroupBy(groupBy, selector);
         var parameters = new ParameterBag(inner.Parameters);
-        var translator = new ProjectedSqlExpressionTranslator(parameters, "g");
+        var translator = new ProjectedSqlExpressionTranslator(parameters, "g",
+            scalarProjectionName: IsScalarGroupProjection(selector.Body) ? "value" : null);
         var commandText = $"SELECT * FROM ({inner.CommandText}) AS g";
 
         if (query.Predicates.Count > 0)
@@ -238,7 +239,8 @@ internal static class StructuredSqlBuilder
         PostProjectionQuery query,
         [NotNullWhen(true)] out BoundSql? sql)
     {
-        if (query.Predicates.Count == 0 || query.Orderings.Count > 0 || query.Take is not null || query.Skip is not null)
+        if (query.Predicates.Count == 0 || query.Orderings.Count > 0 || query.Take is not null || query.Skip is not null ||
+            IsScalarGroupProjection(selector.Body))
         {
             sql = null;
             return false;
@@ -583,13 +585,23 @@ internal static class StructuredSqlBuilder
         var sourceExpression = groupBy.Arguments[0];
         var model = ResolveEntityModel(sourceExpression);
         var keySelector = UnquoteLambda(groupBy.Arguments[1]);
-        var parameters = new ParameterBag();
-        const string alias = "e";
+        var queryModel = QueryModelFactory.Create(sourceExpression);
+
+        // Paging limits input rows, not the number of groups. Retain the ordering
+        // inside the page and use a distinct scope for keys and aggregates.
+        var pagedSource = queryModel.Skip is not null || queryModel.Take is not null
+            ? SelectSqlBuilder.Build(model, queryModel)
+            : null;
+        var alias = pagedSource is null ? "e" : "s";
+        var sourceSql = pagedSource is null ? model.StoreObjectName : $"({pagedSource.CommandText})";
+        var parameters = pagedSource is null ? new ParameterBag() : new ParameterBag(pagedSource.Parameters);
         var keySql = ReadGroupKeySql(keySelector.Body, keySelector.Parameters[0], model, alias);
         var selections = ReadGroupSelections(selector.Body, selector.Parameters[0], keySql, model, alias);
-        var sql = $"SELECT {string.Join(", ", selections.Select(s => $"{s.Sql} AS {Identifier.Quote(s.OutputName)}"))} FROM {model.StoreObjectName} AS {alias}";
-        var queryModel = QueryModelFactory.Create(sourceExpression);
-        AppendWhereAndOrder(model, queryModel, parameters, alias, ref sql, appendOrder: false);
+        var sql = $"SELECT {string.Join(", ", selections.Select(s => $"{s.Sql} AS {Identifier.Quote(s.OutputName)}"))} FROM {sourceSql} AS {alias}";
+        if (pagedSource is null)
+        {
+            AppendWhereAndOrder(model, queryModel, parameters, alias, ref sql, appendOrder: false);
+        }
         sql += $" GROUP BY {string.Join(", ", keySql.Columns)}";
         return new GroupByBuildResult(
             sql,
@@ -779,6 +791,9 @@ internal static class StructuredSqlBuilder
         return new GroupKeySql([keySql], new Dictionary<string, string>(StringComparer.Ordinal));
     }
 
+    private static bool IsScalarGroupProjection(Expression body) =>
+        StripConvert(body) is not (NewExpression or MemberInitExpression);
+
     private static IReadOnlyList<GroupProjection> ReadGroupSelections(
         Expression body,
         ParameterExpression groupParameter,
@@ -796,7 +811,16 @@ internal static class StructuredSqlBuilder
 
         if (body is not NewExpression @new)
         {
-            throw new UnsupportedQueryExpressionException("GroupBy projection must use a new expression.");
+            if (StripConvert(body) is MethodCallExpression aggregate &&
+                aggregate.Method.DeclaringType == typeof(Enumerable) &&
+                aggregate.Method.Name is nameof(Enumerable.Count) or nameof(Enumerable.LongCount) &&
+                aggregate.Arguments.Count == 1 && aggregate.Arguments[0] == groupParameter)
+            {
+                return [GroupSelection(aggregate, "value", groupParameter, keySql, model, alias)];
+            }
+
+            throw new UnsupportedQueryExpressionException(
+                "GroupBy projection must select a DTO or a supported scalar aggregate.");
         }
 
         return @new.Arguments

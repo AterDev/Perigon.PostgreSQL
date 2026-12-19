@@ -199,7 +199,9 @@ var filtered = await db.Users
 | `GroupBy(x => new { x.OrderTime.Year, Quarter = (x.OrderTime.Month - 1) / 3 + 1 })` | 已实现基础版 | `extract(...)` + 算术表达式 |
 | 聚合投影中 `new DateTime(g.Key.Year, g.Key.Month, 1)` | 已实现基础版 | `make_timestamp(...)` |
 | 聚合投影中 `new DateTimeOffset(g.Key.Year, g.Key.Month, 1, 0, 0, 0, TimeSpan.Zero)` | 已实现基础版 | `make_timestamptz(..., 'UTC')` |
-| 聚合投影后的 `Where/OrderBy/Skip/Take` | 已实现 SQL 预览 | 简单 `Where` 输出 `HAVING`；带排序/分页时使用聚合子查询包装 |
+| 分组前后独立分页 | 已实现基础版 | 在分组前先对实体行做来源筛选、排序及 LIMIT/OFFSET，再用派生表分组；聚合投影后的排序/分页只作用于分组结果 |
+| 普通 `GroupBy(...).Select(g => g.Count())` / `LongCount()` | 已实现基础版 | 标量聚合；支持前后独立分页，用现有 `ToScalarListAsync` 执行 |
+| 聚合投影后的 `Where/OrderBy/Skip/Take` | 已实现基础版 | DTO 的简单 `Where` 输出 `HAVING`；标量过滤或带排序/分页时包装聚合子查询 |
 | 聚合投影后的字符串比较/筛选 | 已实现基础版 | 支持 `==` / `!=` / `StartsWith` / `Contains` / `EndsWith` |
 | 原生 `HAVING` 关键字输出 | 已实现基础版 | `GROUP BY ... HAVING ...` |
 | `CountDistinct/LongCountDistinct` | 已实现基础版 | `count(distinct ...)` |
@@ -265,7 +267,7 @@ rg -n "\[Fact\]|\[Theory\]" tests/Perigon.PostgreSQL.Tests tests/Perigon.Postgre
 - GroupBy CountDistinct SQL 和真实 PostgreSQL 执行。
 - GroupBy ArrayAgg/JsonbAgg SQL 和真实 PostgreSQL 执行。
 - GroupBy 简单聚合过滤 HAVING SQL 和真实 PostgreSQL 执行。
-- GroupBy 聚合投影后 Where/OrderBy/Skip/Take SQL 预览。
+- GroupBy 前后独立 Skip/Take、过滤与排序的 SQL 参数验证及真实 PostgreSQL DTO/标量结果验证。
 - materializer 基础数值类型转换。
 - Docker PostgreSQL 下的 insert returning、实体查询、数组查询、JSONB 查询、update、delete。
 - Docker PostgreSQL 下的 CountAsync、AnyAsync、COPY BulkInsert、InsertValues BulkInsert、UpsertMany、原生 SQL 查询和命令执行。
