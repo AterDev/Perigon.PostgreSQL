@@ -289,6 +289,9 @@ public sealed class EntityModelGeneratorTests
                 [Column("email", TypeName = "text")]
                 public string Email { get; set; } = "";
 
+                [StringLength(321)]
+                public string? DisplayName { get; set; }
+
                 [NotMapped]
                 public string Ignored { get; set; } = "";
             }
@@ -303,6 +306,7 @@ public sealed class EntityModelGeneratorTests
         Assert.Contains("\"email\"", generated);
         Assert.Contains("false,", generated);
         Assert.Contains("200,", generated);
+        Assert.Contains("321,", generated);
         Assert.DoesNotContain("Ignored", generated);
     }
 

@@ -1270,4 +1270,59 @@ public sealed class QueryShapeIntegrationTests
         Assert.Contains(quarterly, row => row.Date == new DateTimeOffset(2026, 4, 1, 0, 0, 0, TimeSpan.Zero) && row.Count == 2 && row.TotalAmount == 70m);
         Assert.All(quarterly, row => Assert.Equal(TimeSpan.Zero, row.Date.Offset));
     }
+
+    [Fact]
+    public async Task DateTimeOffset_calendar_parts_and_day_truncation_are_utc_stable_at_month_boundary()
+    {
+        await using var db = new IntegrationDbContext(_fixture.ConnectionString);
+        _ = await db.IntegrationOffsetOrders.InsertManyReturningAsync(
+        [
+            new IntegrationOffsetOrder
+            {
+                OrderNo = "BOUNDARY-001",
+                Status = "boundary",
+                OrderTime = new DateTimeOffset(2026, 1, 31, 23, 59, 59, TimeSpan.Zero),
+                TotalPrice = 1m
+            },
+            new IntegrationOffsetOrder
+            {
+                OrderNo = "BOUNDARY-002",
+                Status = "boundary",
+                OrderTime = new DateTimeOffset(2026, 2, 1, 0, 0, 1, TimeSpan.Zero),
+                TotalPrice = 2m
+            }
+        ]);
+
+        var orders = db.IntegrationOffsetOrders.Where(o => o.OrderNo.StartsWith("BOUNDARY-"));
+        var parts = await orders
+            .OrderBy(o => o.OrderTime)
+            .Select(o => new CalendarParts { Year = o.OrderTime.Year, Month = o.OrderTime.Month, Day = o.OrderTime.Day, Date = o.OrderTime.Date })
+            .ToListAsync();
+
+        Assert.Collection(
+            parts,
+            row =>
+            {
+                Assert.Equal(2026, row.Year);
+                Assert.Equal(1, row.Month);
+                Assert.Equal(31, row.Day);
+                Assert.Equal(new DateTime(2026, 1, 31), row.Date.Date);
+                Assert.Equal(DateTimeKind.Utc, row.Date.Kind);
+            },
+            row =>
+            {
+                Assert.Equal(2026, row.Year);
+                Assert.Equal(2, row.Month);
+                Assert.Equal(1, row.Day);
+                Assert.Equal(new DateTime(2026, 2, 1), row.Date.Date);
+                Assert.Equal(DateTimeKind.Utc, row.Date.Kind);
+            });
+    }
+}
+public sealed class CalendarParts
+{
+    public int Year { get; set; }
+    public int Month { get; set; }
+    public int Day { get; set; }
+    public DateTime Date { get; set; }
 }

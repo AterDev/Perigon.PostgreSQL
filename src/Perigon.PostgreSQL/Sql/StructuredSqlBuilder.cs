@@ -595,7 +595,7 @@ internal static class StructuredSqlBuilder
         var alias = pagedSource is null ? "e" : "s";
         var sourceSql = pagedSource is null ? model.StoreObjectName : $"({pagedSource.CommandText})";
         var parameters = pagedSource is null ? new ParameterBag() : new ParameterBag(pagedSource.Parameters);
-        var keySql = ReadGroupKeySql(keySelector.Body, keySelector.Parameters[0], model, alias);
+        var keySql = ReadGroupKeySql(keySelector.Body, keySelector.Parameters[0], model, alias, parameters);
         var selections = ReadGroupSelections(selector.Body, selector.Parameters[0], keySql, model, alias);
         var sql = $"SELECT {string.Join(", ", selections.Select(s => $"{s.Sql} AS {Identifier.Quote(s.OutputName)}"))} FROM {sourceSql} AS {alias}";
         if (pagedSource is null)
@@ -684,6 +684,7 @@ internal static class StructuredSqlBuilder
     {
         return body switch
         {
+            _ when SqlExpressionTranslator.IsTemporalExpression(body) => [Selection(body, "value", aliases, transparentAliases, parameters)],
             NewExpression @new => @new.Arguments.Select((a, i) =>
                 Selection(a, @new.Members?[i].Name ?? "value", aliases, transparentAliases, parameters)).ToArray(),
             MemberInitExpression init => init.Bindings.OfType<MemberAssignment>()
@@ -710,6 +711,12 @@ internal static class StructuredSqlBuilder
         ParameterBag? parameters = null)
     {
         expression = StripConvert(expression);
+        if (parameters is not null && aliases.Count > 0 && SqlExpressionTranslator.IsTemporalExpression(expression))
+        {
+            var target = aliases.Values.First();
+            return new SqlExpressionTranslator(target.Model, parameters, target.Alias, aliases).TranslateScalar(expression);
+        }
+
         if (parameters is not null && aliases.Count > 0 && expression is MethodCallExpression call &&
             call.Method.DeclaringType == typeof(Queryable) &&
             call.Method.Name is nameof(Queryable.LongCount) or nameof(Queryable.Count) or nameof(Queryable.Sum)
@@ -768,10 +775,15 @@ internal static class StructuredSqlBuilder
             allowDateTimeConstructor: false);
     }
 
-    private static GroupKeySql ReadGroupKeySql(Expression expression, ParameterExpression parameter, EntityModel model, string alias)
+    private static GroupKeySql ReadGroupKeySql(Expression expression, ParameterExpression parameter, EntityModel model, string alias, ParameterBag parameters)
     {
         expression = StripConvert(expression);
-        if (expression is NewExpression @new)
+        string TranslateKey(Expression key) => SqlExpressionTranslator.IsTemporalExpression(key)
+            ? new SqlExpressionTranslator(model, parameters, alias,
+                new Dictionary<ParameterExpression, (EntityModel, string)> { [parameter] = (model, alias) }).TranslateScalar(key)
+            : TranslateSingleMember(key, parameter, model, alias);
+
+        if (expression is NewExpression @new && !SqlExpressionTranslator.IsTemporalExpression(@new))
         {
             var columns = new List<string>(@new.Arguments.Count);
             var namedColumns = new Dictionary<string, string>(StringComparer.Ordinal);
@@ -779,7 +791,7 @@ internal static class StructuredSqlBuilder
             {
                 var memberName = @new.Members?[i].Name
                     ?? throw new UnsupportedQueryExpressionException("Multi-key GroupBy requires named key members.");
-                var memberSql = TranslateSingleMember(@new.Arguments[i], parameter, model, alias);
+                var memberSql = TranslateKey(@new.Arguments[i]);
                 columns.Add(memberSql);
                 namedColumns[memberName] = memberSql;
             }
@@ -787,7 +799,7 @@ internal static class StructuredSqlBuilder
             return new GroupKeySql(columns, namedColumns);
         }
 
-        var keySql = TranslateSingleMember(expression, parameter, model, alias);
+        var keySql = TranslateKey(expression);
         return new GroupKeySql([keySql], new Dictionary<string, string>(StringComparer.Ordinal));
     }
 
@@ -898,7 +910,9 @@ internal static class StructuredSqlBuilder
             allowDateTimeConstructor: true);
     }
 
-    private static string? ResolveMappedMemberSql(
+    private readonly record struct ScalarMember(string Sql, string? TypeName = null);
+
+    private static ScalarMember? ResolveMappedMemberSql(
         MemberExpression member,
         IReadOnlyDictionary<ParameterExpression, (EntityModel Model, string Alias)> aliases,
         IReadOnlyDictionary<(ParameterExpression Parameter, string MemberName), (EntityModel Model, string Alias)>? transparentAliases)
@@ -906,7 +920,7 @@ internal static class StructuredSqlBuilder
         if (member.Expression is ParameterExpression parameter && aliases.TryGetValue(parameter, out var target))
         {
             var column = target.Model.GetColumn(member.Member.Name);
-            return $"{target.Alias}.{Identifier.Quote(column.ColumnName)}";
+            return new ScalarMember($"{target.Alias}.{Identifier.Quote(column.ColumnName)}", column.TypeName);
         }
 
         if (member.Expression is MemberExpression transparentMember &&
@@ -915,13 +929,13 @@ internal static class StructuredSqlBuilder
             transparentAliases.TryGetValue((transparentParameter, transparentMember.Member.Name), out var transparentTarget))
         {
             var column = transparentTarget.Model.GetColumn(member.Member.Name);
-            return $"{transparentTarget.Alias}.{Identifier.Quote(column.ColumnName)}";
+            return new ScalarMember($"{transparentTarget.Alias}.{Identifier.Quote(column.ColumnName)}", column.TypeName);
         }
 
         return null;
     }
 
-    private static string? ResolveGroupKeyMemberSql(MemberExpression member, ParameterExpression groupParameter, GroupKeySql keySql)
+    private static ScalarMember? ResolveGroupKeyMemberSql(MemberExpression member, ParameterExpression groupParameter, GroupKeySql keySql)
     {
         if (member.Expression == groupParameter && member.Member.Name == "Key")
         {
@@ -930,14 +944,14 @@ internal static class StructuredSqlBuilder
                 throw new UnsupportedQueryExpressionException("Project individual key members for multi-key GroupBy.");
             }
 
-            return keySql.Columns[0];
+            return new ScalarMember(keySql.Columns[0]);
         }
 
         if (member.Expression is MemberExpression { Member.Name: "Key", Expression: var keyTarget } &&
             keyTarget == groupParameter &&
             keySql.NamedColumns.TryGetValue(member.Member.Name, out var keyColumn))
         {
-            return keyColumn;
+            return new ScalarMember(keyColumn);
         }
 
         return null;
@@ -945,7 +959,7 @@ internal static class StructuredSqlBuilder
 
     private static string TranslateSqlScalar(
         Expression expression,
-        Func<MemberExpression, string?> memberResolver,
+        Func<MemberExpression, ScalarMember?> memberResolver,
         bool allowDateTimeConstructor)
     {
         expression = StripConvert(expression);
@@ -954,7 +968,7 @@ internal static class StructuredSqlBuilder
         {
             if (memberResolver(member) is { } resolvedMember)
             {
-                return resolvedMember;
+                return resolvedMember.Sql;
             }
 
             if (TryTranslateTemporalMember(member, memberResolver, out var temporalSql))
@@ -1006,7 +1020,7 @@ internal static class StructuredSqlBuilder
 
     private static bool TryTranslateTemporalMember(
         MemberExpression member,
-        Func<MemberExpression, string?> memberResolver,
+        Func<MemberExpression, ScalarMember?> memberResolver,
         [NotNullWhen(true)] out string? sql)
     {
         sql = null;
@@ -1021,16 +1035,20 @@ internal static class StructuredSqlBuilder
             return false;
         }
 
-        var sourceSql = TranslateSqlScalar(member.Expression, memberResolver, allowDateTimeConstructor: false);
+        var source = member.Expression is MemberExpression mapped ? memberResolver(mapped) : null;
+        var sourceSql = source?.Sql ?? TranslateSqlScalar(member.Expression, memberResolver, allowDateTimeConstructor: false);
+        // timestamptz uses the session calendar unless we explicitly select UTC.
+        var useUtc = !PostgresTypeMapper.IsTimestampWithoutTimeZone(source?.TypeName);
+        var calendar = useUtc ? $"{sourceSql} AT TIME ZONE 'UTC'" : sourceSql;
         sql = member.Member.Name switch
         {
-            nameof(DateTime.Date) => $"date_trunc('day', {sourceSql})",
-            nameof(DateTime.Year) => $"extract(year from {sourceSql})::int",
-            nameof(DateTime.Month) => $"extract(month from {sourceSql})::int",
-            nameof(DateTime.Day) => $"extract(day from {sourceSql})::int",
+            nameof(DateTime.Date) when useUtc => $"date_trunc('day', {calendar}) AT TIME ZONE 'UTC'",
+            nameof(DateTime.Date) => $"date_trunc('day', {calendar})",
+            nameof(DateTime.Year) => $"extract(year from {calendar})::int",
+            nameof(DateTime.Month) => $"extract(month from {calendar})::int",
+            nameof(DateTime.Day) => $"extract(day from {calendar})::int",
             _ => null
         };
-
         return sql is not null;
     }
 

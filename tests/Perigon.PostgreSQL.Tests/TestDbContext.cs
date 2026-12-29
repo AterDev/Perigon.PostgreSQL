@@ -18,4 +18,6 @@ public sealed class TestDbContext : DbContext
     public DbSet<StatisticOffsetCheckpoint> StatisticOffsetCheckpoints => Set<StatisticOffsetCheckpoint>();
 
     public DbSet<Blog> Blogs => Set<Blog>();
+
+    public DbSet<DateOnlyTimeOnlyRow> DateOnlyTimeOnlyRows => Set<DateOnlyTimeOnlyRow>();
 }

@@ -77,6 +77,16 @@
 | `Nullable<T>.HasValue` | 已实现 | `IS NOT NULL` |
 | `Nullable<T>.Value` | 已实现 | 列表达式 |
 | 日期范围 | 已实现 | 两个参数比较 |
+| `DateOnly` / `TimeOnly`（含可空类型） | 已实现基础版 | 分别映射为 `date` / `time without time zone`，支持参数比较、空值判断、标量投影及数组读写 |
+| `TimeOnly.Hour / Minute / Second / Millisecond / Microsecond / Nanosecond / Ticks` | 已实现 | PostgreSQL 的 `time` 精度为微秒，非空值的 `Nanosecond` 为 0，`Ticks` 为 10 的倍数。支持 `TimeOnly?` 的 `HasValue` 和 `Value` |
+| `TimeOnly.AddHours / AddMinutes / Add(TimeSpan)`、两个时间相减 | 已实现基础版 | 加法跨午夜循环，差值为 0 到不足 24 小时的 `TimeSpan`。支持按运算后的小时分组，不支持带 `out` 的重载 |
+| `TimeOnly.IsBetween(start, end)` | 已实现 | 包含起点，排除终点。起点晚于终点时跨午夜，起止相同表示空区间 |
+| `new TimeOnly(...)`、`FromDateTime`、`FromTimeSpan`、`ToTimeSpan` | 已实现基础版 | `timestamptz` 按 UTC 取时间，显式无时区时间戳保留当地时间。`FromTimeSpan` 的输入应在 0 到不足 24 小时内 |
+| `TimeOnly.Equals(TimeOnly) / CompareTo(TimeOnly) / ToString()` | 已实现基础版 | 无参字符串转换使用 PostgreSQL 时间文本格式，带格式的重载会抛出 `UnsupportedQueryExpressionException` |
+| `DateOnly.Year / Month / Day / DayOfWeek / DayOfYear / DayNumber` | 已实现 | 星期日为 0。两日期的 `DayNumber` 相减直接翻译为日期相减 |
+| `DateOnly.AddDays / AddMonths / AddYears` | 已实现 | 返回 `date`，支持筛选、投影和分组键。月份和年份运算按目标月末截取 |
+| `new DateOnly(year, month, day)`、`FromDayNumber`、`FromDateTime`、`ToDateTime(time)` | 已实现基础版 | `timestamptz` 按 UTC 取日期。日期加时间返回无时区时间戳，不支持指定 `DateTimeKind` 的重载 |
+| `DateOnly.Equals(DateOnly) / CompareTo(DateOnly) / ToString()` | 已实现基础版 | 无参字符串转换使用 PostgreSQL 的日期文本格式，不支持自定义格式 |
 | `DateTimeOffset` 时间范围 | 已实现基础版 | `timestamp with time zone` 参数比较；参数绑定时归一化为 UTC instant |
 | `DateTimeOffset?` null / `HasValue` / `Value` | 已实现基础版 | `IS NULL` / `IS NOT NULL` / 列比较 |
 | 半开时间区间 `>= start && < end` | 已实现 | 推荐时间范围写法；SQL 和真实 PostgreSQL 集成测试覆盖 |
@@ -194,8 +204,8 @@ var filtered = await db.Users
 | `GroupBy(...).Select(g => new { g.Key, Count = g.Count() })` | 已实现 SQL 预览 | `GROUP BY`, `count(*)` |
 | `Sum/Min/Max/Average` | 已实现 SQL 预览 | 聚合函数 |
 | 多 key group | 已实现基础版 | 多列 `GROUP BY`，支持 DTO/匿名类型投影 |
-| `GroupBy(x => x.OrderTime.Date)` | 已实现基础版 | `date_trunc('day', column)` |
-| `GroupBy(x => new { x.OrderTime.Year, x.OrderTime.Month })` | 已实现基础版 | `extract(year/month from column)` |
+| `GroupBy(x => x.OrderTime.Date)` | 已实现基础版 | `timestamptz` 按 UTC 截日，显式无时区时间戳按原日期截日 |
+| `GroupBy(x => new { x.OrderTime.Year, x.OrderTime.Month })` | 已实现基础版 | `timestamptz` 的年月日按 UTC 提取，无时区时间戳保留原日历值 |
 | `GroupBy(x => new { x.OrderTime.Year, Quarter = (x.OrderTime.Month - 1) / 3 + 1 })` | 已实现基础版 | `extract(...)` + 算术表达式 |
 | 聚合投影中 `new DateTime(g.Key.Year, g.Key.Month, 1)` | 已实现基础版 | `make_timestamp(...)` |
 | 聚合投影中 `new DateTimeOffset(g.Key.Year, g.Key.Month, 1, 0, 0, 0, TimeSpan.Zero)` | 已实现基础版 | `make_timestamptz(..., 'UTC')` |

@@ -126,6 +126,7 @@ public sealed class EntityModelTests
         Assert.True(model.GetColumn(nameof(StandardAnnotatedUser.Id)).IsIdentity);
         Assert.False(model.GetColumn(nameof(StandardAnnotatedUser.Email)).IsNullable);
         Assert.Equal(200, model.GetColumn(nameof(StandardAnnotatedUser.Email)).MaxLength);
+        Assert.Equal(320, model.GetColumn(nameof(StandardAnnotatedUser.DisplayName)).MaxLength);
         Assert.DoesNotContain(model.Columns, c => c.PropertyName == nameof(StandardAnnotatedUser.RuntimeOnly));
     }
 
@@ -170,6 +171,9 @@ public sealed class EntityModelTests
         [MaxLength(200)]
         [Column("email", TypeName = "text")]
         public string Email { get; set; } = "";
+
+        [StringLength(320)]
+        public string DisplayName { get; set; } = "";
 
         [NotMapped]
         public string RuntimeOnly { get; set; } = "";

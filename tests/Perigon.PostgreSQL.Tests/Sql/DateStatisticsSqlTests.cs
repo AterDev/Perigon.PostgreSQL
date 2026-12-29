@@ -22,7 +22,7 @@ public sealed class DateStatisticsSqlTests
             .ToSql();
 
         Assert.Equal(
-            "SELECT date_trunc('day', e.\"order_time\") AS \"Date\", count(*) AS \"Count\", sum(e.\"total_price\") AS \"TotalAmount\" FROM \"statistic_orders\" AS e WHERE (e.\"order_time\" > $1) GROUP BY date_trunc('day', e.\"order_time\")",
+            "SELECT date_trunc('day', e.\"order_time\" AT TIME ZONE 'UTC') AT TIME ZONE 'UTC' AS \"Date\", count(*) AS \"Count\", sum(e.\"total_price\") AS \"TotalAmount\" FROM \"statistic_orders\" AS e WHERE (e.\"order_time\" > $1) GROUP BY date_trunc('day', e.\"order_time\" AT TIME ZONE 'UTC') AT TIME ZONE 'UTC'",
             sql.CommandText);
         Assert.Single(sql.Parameters);
         Assert.Equal(cutoff, sql.Parameters[0].Value);
@@ -44,7 +44,7 @@ public sealed class DateStatisticsSqlTests
             .ToSql();
 
         Assert.Equal(
-            "SELECT make_timestamp(extract(year from e.\"order_time\")::int, extract(month from e.\"order_time\")::int, 1, 0, 0, 0) AS \"Date\", count(*) AS \"Count\", sum(e.\"total_price\") AS \"TotalAmount\" FROM \"statistic_orders\" AS e GROUP BY extract(year from e.\"order_time\")::int, extract(month from e.\"order_time\")::int",
+            "SELECT make_timestamp(extract(year from e.\"order_time\" AT TIME ZONE 'UTC')::int, extract(month from e.\"order_time\" AT TIME ZONE 'UTC')::int, 1, 0, 0, 0) AS \"Date\", count(*) AS \"Count\", sum(e.\"total_price\") AS \"TotalAmount\" FROM \"statistic_orders\" AS e GROUP BY extract(year from e.\"order_time\" AT TIME ZONE 'UTC')::int, extract(month from e.\"order_time\" AT TIME ZONE 'UTC')::int",
             sql.CommandText);
     }
 
@@ -63,11 +63,11 @@ public sealed class DateStatisticsSqlTests
             })
             .ToSql();
 
-        Assert.Contains("SELECT make_timestamp(extract(year from e.\"order_time\")::int,", sql.CommandText);
+        Assert.Contains("SELECT make_timestamp(extract(year from e.\"order_time\" AT TIME ZONE 'UTC')::int,", sql.CommandText);
         Assert.Contains("count(*) AS \"Count\"", sql.CommandText);
         Assert.Contains("sum(e.\"total_price\") AS \"TotalAmount\"", sql.CommandText);
-        Assert.Contains("GROUP BY extract(year from e.\"order_time\")::int,", sql.CommandText);
-        Assert.Contains("extract(month from e.\"order_time\")::int", sql.CommandText);
+        Assert.Contains("GROUP BY extract(year from e.\"order_time\" AT TIME ZONE 'UTC')::int,", sql.CommandText);
+        Assert.Contains("extract(month from e.\"order_time\" AT TIME ZONE 'UTC')::int", sql.CommandText);
     }
 
     [Fact]
@@ -88,7 +88,7 @@ public sealed class DateStatisticsSqlTests
             .OrderBy(x => x.Status)
             .ToSql();
 
-        Assert.Contains("SELECT * FROM (SELECT make_timestamp(extract(year from e.\"order_time\")::int, 1, 1, 0, 0, 0) AS \"Date\"", sql.CommandText);
+        Assert.Contains("SELECT * FROM (SELECT make_timestamp(extract(year from e.\"order_time\" AT TIME ZONE 'UTC')::int, 1, 1, 0, 0, 0) AS \"Date\"", sql.CommandText);
         Assert.Contains("e.\"status\" AS \"Status\"", sql.CommandText);
         Assert.Contains("WHERE (g.\"Status\" LIKE $1 ESCAPE '\\' AND (g.\"Count\" > $2))", sql.CommandText);
         Assert.Contains("ORDER BY g.\"Status\" ASC", sql.CommandText);
@@ -113,7 +113,7 @@ public sealed class DateStatisticsSqlTests
             .ToSql();
 
         Assert.Equal(
-            "SELECT date_trunc('day', e.\"order_time\") AS \"Date\", count(*) AS \"Count\", sum(e.\"total_price\") AS \"TotalAmount\" FROM \"statistic_offset_orders\" AS e WHERE (e.\"order_time\" > $1) GROUP BY date_trunc('day', e.\"order_time\")",
+            "SELECT date_trunc('day', e.\"order_time\" AT TIME ZONE 'UTC') AT TIME ZONE 'UTC' AS \"Date\", count(*) AS \"Count\", sum(e.\"total_price\") AS \"TotalAmount\" FROM \"statistic_offset_orders\" AS e WHERE (e.\"order_time\" > $1) GROUP BY date_trunc('day', e.\"order_time\" AT TIME ZONE 'UTC') AT TIME ZONE 'UTC'",
             sql.CommandText);
         Assert.Single(sql.Parameters);
         Assert.Equal(cutoff, sql.Parameters[0].Value);
@@ -135,7 +135,21 @@ public sealed class DateStatisticsSqlTests
             .ToSql();
 
         Assert.Equal(
-            "SELECT make_timestamptz(extract(year from e.\"order_time\")::int, extract(month from e.\"order_time\")::int, 1, 0, 0, 0, 'UTC') AS \"Date\", count(*) AS \"Count\", sum(e.\"total_price\") AS \"TotalAmount\" FROM \"statistic_offset_orders\" AS e GROUP BY extract(year from e.\"order_time\")::int, extract(month from e.\"order_time\")::int",
+            "SELECT make_timestamptz(extract(year from e.\"order_time\" AT TIME ZONE 'UTC')::int, extract(month from e.\"order_time\" AT TIME ZONE 'UTC')::int, 1, 0, 0, 0, 'UTC') AS \"Date\", count(*) AS \"Count\", sum(e.\"total_price\") AS \"TotalAmount\" FROM \"statistic_offset_orders\" AS e GROUP BY extract(year from e.\"order_time\" AT TIME ZONE 'UTC')::int, extract(month from e.\"order_time\" AT TIME ZONE 'UTC')::int",
+            sql.CommandText);
+    }
+
+    [Fact]
+    public void DateTimeOffset_calendar_parts_extract_year_month_and_day()
+    {
+        using var db = new TestDbContext();
+
+        var sql = db.StatisticOffsetOrders
+            .Select(o => new { o.OrderTime.Year, o.OrderTime.Month, o.OrderTime.Day })
+            .ToSql();
+
+        Assert.Equal(
+            "SELECT extract(year from e.\"order_time\" AT TIME ZONE 'UTC')::int AS \"Year\", extract(month from e.\"order_time\" AT TIME ZONE 'UTC')::int AS \"Month\", extract(day from e.\"order_time\" AT TIME ZONE 'UTC')::int AS \"Day\" FROM \"statistic_offset_orders\" AS e",
             sql.CommandText);
     }
 
@@ -154,11 +168,11 @@ public sealed class DateStatisticsSqlTests
             })
             .ToSql();
 
-        Assert.Contains("SELECT make_timestamptz(extract(year from e.\"order_time\")::int,", sql.CommandText);
+        Assert.Contains("SELECT make_timestamptz(extract(year from e.\"order_time\" AT TIME ZONE 'UTC')::int,", sql.CommandText);
         Assert.Contains("'UTC'", sql.CommandText);
         Assert.Contains("count(*) AS \"Count\"", sql.CommandText);
         Assert.Contains("sum(e.\"total_price\") AS \"TotalAmount\"", sql.CommandText);
-        Assert.Contains("GROUP BY extract(year from e.\"order_time\")::int,", sql.CommandText);
-        Assert.Contains("extract(month from e.\"order_time\")::int", sql.CommandText);
+        Assert.Contains("GROUP BY extract(year from e.\"order_time\" AT TIME ZONE 'UTC')::int,", sql.CommandText);
+        Assert.Contains("extract(month from e.\"order_time\" AT TIME ZONE 'UTC')::int", sql.CommandText);
     }
 }

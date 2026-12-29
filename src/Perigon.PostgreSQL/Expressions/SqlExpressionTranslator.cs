@@ -7,7 +7,7 @@ using Perigon.PostgreSQL.Sql;
 
 namespace Perigon.PostgreSQL.Expressions;
 
-internal sealed class SqlExpressionTranslator : ExpressionVisitor
+internal sealed partial class SqlExpressionTranslator : ExpressionVisitor
 {
     private readonly EntityModel _model;
     private readonly ParameterBag _parameters;
@@ -56,6 +56,24 @@ internal sealed class SqlExpressionTranslator : ExpressionVisitor
 
     protected override Expression VisitBinary(BinaryExpression node)
     {
+        if (IsTimeDifference(node))
+        {
+            // TimeOnly subtraction wraps negative differences into [0, 24h).
+            var start = TranslateScalar(node.Left);
+            var end = TranslateScalar(node.Right);
+            _sql.Push($"((TIME '00:00' + ({start} - {end})) - TIME '00:00')");
+            return node;
+        }
+
+        if (node is { NodeType: ExpressionType.Subtract,
+            Left: MemberExpression { Member.DeclaringType: var leftType, Member.Name: nameof(DateOnly.DayNumber) } a,
+            Right: MemberExpression { Member.DeclaringType: var rightType, Member.Name: nameof(DateOnly.DayNumber) } b }
+            && leftType == typeof(DateOnly) && rightType == typeof(DateOnly))
+        {
+            _sql.Push($"({TranslateScalar(a.Expression!)} - {TranslateScalar(b.Expression!)})");
+            return node;
+        }
+
         if (node.NodeType is ExpressionType.AndAlso or ExpressionType.OrElse)
         {
             Visit(node.Left);
@@ -109,6 +127,12 @@ internal sealed class SqlExpressionTranslator : ExpressionVisitor
 
     protected override Expression VisitUnary(UnaryExpression node)
     {
+        if (node.NodeType is ExpressionType.Negate or ExpressionType.NegateChecked)
+        {
+            _sql.Push($"(-{TranslateScalar(node.Operand)})");
+            return node;
+        }
+
         if (node.NodeType == ExpressionType.Not)
         {
             Visit(node.Operand);
@@ -137,7 +161,19 @@ internal sealed class SqlExpressionTranslator : ExpressionVisitor
 
     protected override Expression VisitMember(MemberExpression node)
     {
-        if (node.Expression == _entityParameter)
+        if (node.Member.DeclaringType == typeof(TimeOnly) && node.Expression is not null)
+        {
+            _sql.Push(TranslateTimePart(node));
+            return node;
+        }
+
+        if (node.Member.DeclaringType == typeof(DateOnly) && node.Expression is not null)
+        {
+            _sql.Push(TranslateDatePart(node));
+            return node;
+        }
+
+        if (_entityParameter is not null && node.Expression == _entityParameter)
         {
             var column = _model.GetColumn(node.Member.Name);
             _sql.Push($"{_alias}.{Identifier.Quote(column.ColumnName)}");
@@ -192,6 +228,18 @@ internal sealed class SqlExpressionTranslator : ExpressionVisitor
 
     protected override Expression VisitMethodCall(MethodCallExpression node)
     {
+        if (IsTimeOnlyMethod(node))
+        {
+            _sql.Push(TranslateTimeMethod(node));
+            return node;
+        }
+
+        if (IsDateOnlyMethod(node))
+        {
+            _sql.Push(TranslateDateMethod(node));
+            return node;
+        }
+
         if (node.Method.DeclaringType == typeof(string) &&
             node.Method.Name == nameof(string.IsNullOrEmpty) &&
             node.Arguments.Count == 1)

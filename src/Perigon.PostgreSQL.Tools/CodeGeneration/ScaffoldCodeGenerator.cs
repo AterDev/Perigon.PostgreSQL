@@ -485,6 +485,7 @@ public sealed class ScaffoldCodeGenerator
             "timestamp with time zone" => "DateTimeOffset",
             "timestamp without time zone" => "DateTime",
             "date" => "DateOnly",
+            "time without time zone" => "TimeOnly",
             "bytea" => "byte[]",
             "jsonb" => "string",
             "json" => "string",
@@ -510,6 +511,7 @@ public sealed class ScaffoldCodeGenerator
             "uuid" => "Guid[]",
             "timestamptz" => "DateTimeOffset[]",
             "date" => "DateOnly[]",
+            "time" => "TimeOnly[]",
             _ => "string[]"
         };
     }

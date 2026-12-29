@@ -4,6 +4,14 @@ namespace Perigon.PostgreSQL.Sql;
 
 internal static class PostgresTypeMapper
 {
+    internal static bool IsTimestampWithoutTimeZone(string? typeName)
+    {
+        var type = typeName?.Trim();
+        return type is not null && (type.Equals("timestamp", StringComparison.OrdinalIgnoreCase)
+            || type.EndsWith("without time zone", StringComparison.OrdinalIgnoreCase)
+            || (type.StartsWith("timestamp(", StringComparison.OrdinalIgnoreCase) && type.EndsWith(')')));
+    }
+
     public static string Map(ColumnModel column)
     {
         if (!string.IsNullOrWhiteSpace(column.TypeName))
@@ -29,6 +37,8 @@ internal static class PostgresTypeMapper
         if (type == typeof(decimal)) return MapNumeric(column);
         if (type == typeof(bool)) return "boolean";
         if (type == typeof(string)) return column.MaxLength is > 0 ? $"character varying({column.MaxLength.Value})" : "text";
+        if (type == typeof(DateOnly)) return "date";
+        if (type == typeof(TimeOnly)) return "time without time zone";
         if (type == typeof(DateTime)) return MapTimestamp(column);
         if (type == typeof(DateTimeOffset)) return MapTimestamp(column);
         if (type == typeof(Guid)) return "uuid";
@@ -59,6 +69,8 @@ internal static class PostgresTypeMapper
         if (actual == typeof(decimal)) return "numeric[]";
         if (actual == typeof(bool)) return "boolean[]";
         if (actual == typeof(string)) return "text[]";
+        if (actual == typeof(DateOnly)) return "date[]";
+        if (actual == typeof(TimeOnly)) return "time without time zone[]";
         if (actual == typeof(DateTime)) return "timestamp with time zone[]";
         if (actual == typeof(DateTimeOffset)) return "timestamp with time zone[]";
         if (actual == typeof(Guid)) return "uuid[]";

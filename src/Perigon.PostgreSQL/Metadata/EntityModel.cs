@@ -428,6 +428,7 @@ public sealed class EntityModel
         var actual = Nullable.GetUnderlyingType(type) ?? type;
         return actual.IsEnum || actual.IsPrimitive || actual == typeof(string) || actual == typeof(decimal) ||
                actual == typeof(Guid) || actual == typeof(DateTime) || actual == typeof(DateTimeOffset) ||
+               actual == typeof(DateOnly) || actual == typeof(TimeOnly) ||
                actual == typeof(TimeSpan) || actual == typeof(byte[]);
     }
 
