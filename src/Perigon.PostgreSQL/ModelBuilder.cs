@@ -21,7 +21,7 @@ public sealed class ModelBuilder
         return builder;
     }
 
-    internal IReadOnlyList<EntityModel> Apply(IReadOnlyList<EntityModel> models)
+    internal IReadOnlyList<EntityModel> Apply(IReadOnlyList<EntityModel> models, bool applyRelationships = true)
     {
         if (_configurations.Count == 0)
         {
@@ -58,7 +58,7 @@ public sealed class ModelBuilder
         var configuredByType = configured.ToDictionary(model => model.ClrType, model => model);
         configured = RebindForeignKeys(configured, configuredByType);
 
-        if (_configurations.Values.All(static configuration => configuration.Relationships.Count == 0))
+        if (!applyRelationships || _configurations.Values.All(static configuration => configuration.Relationships.Count == 0))
         {
             return configured;
         }

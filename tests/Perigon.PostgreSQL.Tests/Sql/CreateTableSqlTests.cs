@@ -7,6 +7,17 @@ namespace Perigon.PostgreSQL.Tests.Sql;
 public sealed class CreateTableSqlTests
 {
     [Fact]
+    public void Projection_model_does_not_reapply_unrelated_composite_relationships()
+    {
+        using var db = new AdvancedSchemaDbContext();
+        var result = db.ResolveEntityModel(typeof(SummaryLineChartRow));
+
+        Assert.Equal(typeof(SummaryLineChartRow), result.ClrType);
+        Assert.Empty(result.ForeignKeys);
+        Assert.Equal(2, Assert.Single(db.Shipments.Model.ForeignKeys).DependentColumns.Count);
+    }
+
+    [Fact]
     public void BuildCreateTable_generates_columns_primary_key_and_nullability()
     {
         var sql = CreateTableSqlBuilder.BuildCreateTable(EntityModel.For<ConventionUser>());

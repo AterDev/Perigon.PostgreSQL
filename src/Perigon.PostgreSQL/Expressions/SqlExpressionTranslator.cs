@@ -1,4 +1,3 @@
-using System.Collections;
 using System.Diagnostics;
 using System.Linq.Expressions;
 using Perigon.PostgreSQL.Query;
@@ -338,9 +337,7 @@ internal sealed partial class SqlExpressionTranslator : ExpressionVisitor
             return node;
         }
 
-        if ((node.Method.DeclaringType == typeof(Enumerable) ||
-             node.Method.DeclaringType == typeof(MemoryExtensions)) &&
-            node.Method.Name == nameof(Enumerable.Contains))
+        if (ContainsSqlTranslation.IsCollectionContains(node))
         {
             return VisitContains(node);
         }
@@ -457,19 +454,8 @@ internal sealed partial class SqlExpressionTranslator : ExpressionVisitor
 
     private Expression VisitContains(MethodCallExpression node)
     {
-        Expression source;
-        Expression item;
-
-        if (node.Object is not null)
-        {
-            source = node.Object;
-            item = node.Arguments[0];
-        }
-        else
-        {
-            source = node.Arguments[0];
-            item = node.Arguments[1];
-        }
+        var source = node.Object ?? node.Arguments[0];
+        var item = node.Arguments[^1];
 
         if (IsEntityMember(source))
         {
@@ -480,15 +466,8 @@ internal sealed partial class SqlExpressionTranslator : ExpressionVisitor
             return node;
         }
 
-        var values = ExpressionValueReader.Read(source);
-        if (values is not IEnumerable || values is string)
-        {
-            throw new UnsupportedQueryExpressionException($"Contains source '{source}' must be a collection.");
-        }
-
         Visit(item);
-        var sqlItem = _sql.Pop();
-        _sql.Push($"{sqlItem} = ANY({_parameters.Add(values)})");
+        _sql.Push(ContainsSqlTranslation.TranslateLocal(source, _sql.Pop(), _parameters));
         return node;
     }
 

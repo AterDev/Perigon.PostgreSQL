@@ -152,6 +152,22 @@ var inserted = await db.Users.InsertAsync(new User
 });
 ```
 
+### 按 ID 列表批量更新
+
+从 0.4.4 起，可以直接用本地 `List<T>` 筛选记录，无需调用 `ToArray()`。
+
+```csharp
+List<int> ids = [11, 23, 37];
+var affected = await db.Users
+    .Where(user => ids.Contains(user.Id))
+    .ExecuteUpdateAsync(setter => setter.Set(user => user.IsDeleted, true));
+```
+
+Npgsql 将整个列表绑定为一个 PostgreSQL 数组参数。即使传入 1,000 个 ID，
+过滤条件仍为 `e."id" = ANY($2)`，其中 `$1` 是上例的更新值。其他过滤条件可能改变参数编号。
+空列表匹配零行。列表引用为 `null` 或调用带比较器的重载时，库会抛出
+`UnsupportedQueryExpressionException`。投影和分组后的筛选也支持本地列表和数组。
+
 ### 自动时间字段
 
 可以使用特性或 Fluent API 配置客户端 UTC 时间赋值：

@@ -24,7 +24,7 @@ public sealed class CrudIntegrationTests
 
         Assert.True(EntityModel.For<IntegrationUser>().IsGenerated);
         Assert.True(EntityMaterializerRegistry.TryGet<IntegrationUser>(out _));
-    Assert.True(EntityValueAccessorRegistry.TryGetAccessor(typeof(IntegrationUser), nameof(IntegrationUser.UserName), out _));
+        Assert.True(EntityValueAccessorRegistry.TryGetAccessor(typeof(IntegrationUser), nameof(IntegrationUser.UserName), out _));
 
         var inserted = await db.IntegrationUsers.InsertAsync(new IntegrationUser
         {
@@ -80,6 +80,45 @@ public sealed class CrudIntegrationTests
 
         Assert.Equal(1, deleted);
         Assert.Empty(await db.IntegrationUsers.Where(u => u.Id == inserted.Id).ToListAsync());
+    }
+
+    [Fact]
+    public async Task Conditional_update_and_delete_affect_only_matching_rows()
+    {
+        await using var db = new IntegrationDbContext(_fixture.ConnectionString);
+        var marker = $"conditional-{Guid.NewGuid():N}";
+        var users = Enumerable.Range(1, 3).Select(i => new IntegrationUser
+        {
+            UserName = $"{marker}-{i}",
+            Status = marker,
+            Age = 20 + i,
+            IsActive = i != 3,
+            CreatedAt = DateTime.UtcNow
+        }).ToArray();
+
+        await db.IntegrationUsers.BulkInsertAsync(users);
+        var group = db.IntegrationUsers.Where(user => user.Status == marker);
+        try
+        {
+            var active = group.Where(user => user.IsActive);
+            var updated = await active.ExecuteUpdateAsync(setters => setters
+                .SetExpression(user => user.Age, user => user.Age + 10));
+
+            Assert.Equal(2, updated);
+            var rows = await group.OrderBy(user => user.UserName).ToListAsync();
+            Assert.Equal(new[] { 31, 32, 23 }, rows.Select(user => user.Age));
+
+            Assert.Equal(2, await active.ExecuteDeleteAsync());
+            Assert.Equal(0, await active.ExecuteDeleteAsync());
+            Assert.Equal(0, await active.ExecuteUpdateAsync(setters => setters.Set(user => user.Age, 0)));
+            var remaining = Assert.Single(await group.ToListAsync());
+            Assert.Equal(users[2].UserName, remaining.UserName);
+            Assert.Equal(23, remaining.Age);
+        }
+        finally
+        {
+            await group.ExecuteDeleteAsync();
+        }
     }
 
     [Fact]
@@ -720,8 +759,8 @@ public sealed class CrudIntegrationTests
             CreatedAt = new DateTime(2026, 1, 27, 0, 0, 0, DateTimeKind.Utc)
         });
 
-         static FormattableString BuildUserBlogReport(string? userName) => string.IsNullOrWhiteSpace(userName)
-             ? System.Runtime.CompilerServices.FormattableStringFactory.Create(@"
+        static FormattableString BuildUserBlogReport(string? userName) => string.IsNullOrWhiteSpace(userName)
+            ? System.Runtime.CompilerServices.FormattableStringFactory.Create(@"
     select u.id as user_id,
         u.user_name,
         b.id as blog_id,
@@ -729,7 +768,7 @@ public sealed class CrudIntegrationTests
     from integration_users u
     join integration_blogs b on b.integration_user_id = u.id
     order by u.user_name, b.name")
-            : $"""
+           : $"""
             select u.id as user_id,
                    u.user_name,
                    b.id as blog_id,

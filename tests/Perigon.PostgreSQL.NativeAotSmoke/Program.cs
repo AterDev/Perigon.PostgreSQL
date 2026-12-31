@@ -94,6 +94,8 @@ if (!EntityMaterializerRegistry.TryGet<SmokeProjection>(out _))
 }
 
 var db = new SmokeDbContext();
+CompositeMappingSmoke.VerifyMetadata();
+
 using var auditDb = new SmokeAuditContext();
 var auditModel = auditDb.Items.Model;
 var auditItem = new SmokeAuditItem();
@@ -170,6 +172,8 @@ if (cachedFirst.CommandText != cachedSecond.CommandText ||
 var connectionString = Environment.GetEnvironmentVariable("PERIGON_AOT_CONNECTION_STRING");
 if (!string.IsNullOrWhiteSpace(connectionString))
 {
+    await CompositeMappingSmoke.VerifyDatabaseAsync(connectionString);
+
     await using var auditLive = new SmokeAuditContext(connectionString);
     await auditLive.EnsureCreatedAsync();
     await auditLive.Items.InsertAsync(new SmokeAuditItem { Name = "shared" });
@@ -206,6 +210,10 @@ if (!string.IsNullOrWhiteSpace(connectionString))
     {
         throw new InvalidOperationException("NativeAOT live smoke expected one inserted row.");
     }
+
+    List<int> liveIds = [liveRows[0].Id];
+    if (await liveDb.Users.Where(user => liveIds.Contains(user.Id)).CountAsync() != 1)
+        throw new InvalidOperationException("NativeAOT live smoke expected List<int>.Contains to match one row.");
 
     var aggregates = await AotExpressionTreeSmoke.LoadAggregatesAsync(liveDb);
     if (aggregates.Count != 1 || aggregates[0].Count != 1 || aggregates[0].Count32 != 1 || aggregates[0].Sum != 21 ||

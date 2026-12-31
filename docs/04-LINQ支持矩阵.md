@@ -114,7 +114,8 @@
 
 | C# | 状态 | SQL |
 | --- | --- | --- |
-| `ids.Contains(u.Id)` | 已实现 | `u.id = ANY($1)` |
+| `ids.Contains(u.Id)` | 已实现 | 本地数组或 `List<T>` 绑定为单个 PostgreSQL 数组参数，生成 `u.id = ANY($1)`，已验证 1,000 个 ID。空集合不匹配任何行，集合引用为 `null` 或使用带比较器的重载时拒绝翻译 |
+| 投影后 `Where(x => ids.Contains(x.Id))` | 已实现 | 支持本地数组和 `List<T>`，包括分组后的 `HAVING` 和聚合子查询筛选 |
 | `u.Tags.Contains("x")` | 已实现 | `u.tags @> ARRAY[$1]` |
 | `u.Tags.ContainsAll(tags)` | 已实现 | `u.tags @> $1` |
 | `u.Tags.Overlaps(tags)` | 已实现 | `u.tags && $1` |

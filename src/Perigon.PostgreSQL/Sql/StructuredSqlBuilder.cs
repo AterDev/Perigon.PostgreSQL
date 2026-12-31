@@ -1463,6 +1463,14 @@ internal static class StructuredSqlBuilder
 
         protected override Expression VisitMethodCall(MethodCallExpression node)
         {
+            if (ContainsSqlTranslation.IsCollectionContains(node))
+            {
+                var source = node.Object ?? node.Arguments[0];
+                Visit(node.Arguments[^1]);
+                _sql.Push(ContainsSqlTranslation.TranslateLocal(source, _sql.Pop(), _parameters));
+                return node;
+            }
+
             if (node.Method.DeclaringType == typeof(string) &&
                 node.Method.Name == nameof(string.IsNullOrEmpty) &&
                 node.Arguments.Count == 1)

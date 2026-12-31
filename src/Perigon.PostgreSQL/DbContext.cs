@@ -640,7 +640,9 @@ public abstract partial class DbContext : IDisposable, IAsyncDisposable
         }
 
         var fallbackModel = EntityModel.For(entityType).ApplyNamingConvention(GetNamingConvention());
-        var fallback = ApplySoftDeleteIndexConventions(builder.Apply([fallbackModel]))[0];
+        // GetEntityModels already resolved the context relationships. A standalone
+        // projection has no other models against which to resolve them again.
+        var fallback = ApplySoftDeleteIndexConventions(builder.Apply([fallbackModel], applyRelationships: false))[0];
         modelsByType[entityType] = fallback;
         return fallback;
     }

@@ -1,5 +1,13 @@
 # Release Notes
 
+## 0.4.4
+
+- Use a captured `List<T>` directly in `Where(x => ids.Contains(x.Id))`, including conditional updates and deletes. Npgsql binds the list as one PostgreSQL array parameter. Integration tests cover 1,000 UUIDs, empty lists and chained updates.
+- Filter projected rows and grouped results with local lists or arrays, including `HAVING`. Overloads that supply an equality comparer now throw `UnsupportedQueryExpressionException` because SQL equality cannot apply a .NET comparer.
+- Map `DateOnly` and `TimeOnly` to PostgreSQL `date` and `time` and translate supported temporal expressions.
+- Preserve pagination applied before `GroupBy`. Resolve standalone projection models without reapplying unrelated composite foreign keys.
+- The Tools package includes the 0.4.4 runtime.
+
 ## 0.4.3
 
 - Generate PostgreSQL materializers for mapped entities, statically identifiable query results, and explicit `[assembly: GenerateMaterializer(typeof(Result))]` registrations. Plain DTO declarations and in-memory LINQ queries no longer trigger generation.

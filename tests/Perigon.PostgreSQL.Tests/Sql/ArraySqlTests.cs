@@ -1,9 +1,106 @@
 using Perigon.PostgreSQL;
+using Perigon.PostgreSQL.Expressions;
 
 namespace Perigon.PostgreSQL.Tests.Sql;
 
 public sealed class ArraySqlTests
 {
+    [Fact]
+    public void List_contains_uses_one_parameter_after_update_values()
+    {
+        using var db = new TestDbContext();
+        var ids = Enumerable.Range(1, 1000).ToList();
+
+        var sql = db.RichUsers.Where(u => ids.Contains(u.Id))
+            .ToUpdateSql(s => s.Set(u => u.Age, 21).Set(u => u.Status, "active"));
+
+        Assert.Contains("SET \"age\" = $1, \"status\" = $2 WHERE e.\"id\" = ANY($3)", sql.CommandText);
+        Assert.Collection(sql.Parameters,
+            p => Assert.Equal(21, p.Value),
+            p => Assert.Equal("active", p.Value),
+            p => Assert.Same(ids, p.Value));
+    }
+
+    [Fact]
+    public void List_contains_after_projection_preserves_inner_parameters()
+    {
+        using var db = new TestDbContext();
+        List<int> ids = [3, 5];
+
+        var sql = db.RichUsers.Where(u => u.Age > 18)
+            .Select(u => new { u.Id })
+            .Where(x => ids.Contains(x.Id))
+            .ToSql();
+
+        Assert.Contains("WHERE p.\"Id\" = ANY($2)", sql.CommandText);
+        Assert.Collection(sql.Parameters,
+            p => Assert.Equal(18, p.Value),
+            p => Assert.Same(ids, p.Value));
+    }
+
+    [Fact]
+    public void List_contains_on_aggregate_translates_to_having()
+    {
+        using var db = new TestDbContext();
+        List<long> counts = [2, 4];
+
+        var sql = db.RichUsers.GroupBy(u => u.Status)
+            .Select(g => new { Count = g.LongCount() })
+            .Where(x => counts.Contains(x.Count))
+            .ToSql();
+
+        Assert.Contains("HAVING count(*) = ANY($1)", sql.CommandText);
+        Assert.Same(counts, Assert.Single(sql.Parameters).Value);
+    }
+
+    [Fact]
+    public void Negated_array_contains_after_group_projection_uses_one_parameter()
+    {
+        using var db = new TestDbContext();
+        long[] counts = [1000];
+
+        var sql = db.RichUsers.GroupBy(u => u.Status)
+            .Select(g => new { Count = g.LongCount() })
+            .Where(x => !counts.Contains(x.Count))
+            .OrderBy(x => x.Count)
+            .ToSql();
+
+        Assert.Contains("WHERE NOT (g.\"Count\" = ANY($1))", sql.CommandText);
+        Assert.Same(counts, Assert.Single(sql.Parameters).Value);
+    }
+
+    [Fact]
+    public void Empty_list_contains_is_parameterized()
+    {
+        using var db = new TestDbContext();
+        List<int> ids = [];
+
+        var sql = db.RichUsers.Where(u => ids.Contains(u.Id)).ToQuerySql();
+
+        Assert.Contains("e.\"id\" = ANY($1)", sql.CommandText);
+        Assert.Same(ids, Assert.Single(sql.Parameters).Value);
+    }
+
+    [Fact]
+    public void List_contains_with_custom_comparer_is_not_silently_translated()
+    {
+        using var db = new TestDbContext();
+        List<string> names = ["Alice"];
+
+        Assert.Throws<UnsupportedQueryExpressionException>(() =>
+            db.RichUsers.Where(u => names.Contains(u.UserName, StringComparer.OrdinalIgnoreCase)).ToQuerySql());
+    }
+
+    [Fact]
+    public void Null_list_contains_is_rejected()
+    {
+        using var db = new TestDbContext();
+        List<int>? ids = null;
+
+        Assert.Throws<UnsupportedQueryExpressionException>(() =>
+            db.RichUsers.Where(u => ids!.Contains(u.Id)).ToQuerySql());
+    }
+
     [Fact]
     public void ContainsAll_translates_to_contains_operator()
     {
